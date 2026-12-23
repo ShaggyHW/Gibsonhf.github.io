@@ -5,10 +5,13 @@ const SHEET_ID = '1gp1fePtecvpU1u-WhZk-uKm-wLiDcYB0LkmtaKOiPwo';
 const SHEETS = {
     doors: 'teleports_door_nodes',
     items: 'teleports_item_nodes',
+    ifslots: 'teleports_ifslot_nodes',
+    poas: 'teleports_poa_nodes',
     npcs: 'teleports_npc_nodes',
     objects: 'teleports_object_nodes',
     fairy_rings: 'teleports_fairy_rings_nodes',
     lodestones: 'teleports_lodestone_nodes',
+    spells: 'teleports_spell_nodes',
 };
 
 let transportDataCache = null;
@@ -106,22 +109,28 @@ export function loadTransportData() {
 }
 
 async function loadAllSheets() {
-    const [doors, items, npcs, objects, fairyRings, lodestones] = await Promise.all([
+    const [doors, items, ifslots, poas, npcs, objects, fairyRings, lodestones, spells] = await Promise.all([
         fetchSheet(SHEETS.doors),
         fetchSheet(SHEETS.items),
+        fetchSheet(SHEETS.ifslots),
+        fetchSheet(SHEETS.poas),
         fetchSheet(SHEETS.npcs),
         fetchSheet(SHEETS.objects),
         fetchSheet(SHEETS.fairy_rings),
         fetchSheet(SHEETS.lodestones),
+        fetchSheet(SHEETS.spells),
     ]);
 
     const nodesByPlane = new Map();
     const doorNodeMap = new Map();
     const itemNodeMap = new Map();
+    const ifslotNodeMap = new Map();
+    const poaNodeMap = new Map();
     const npcNodeMap = new Map();
     const objectNodeMap = new Map();
     const fairyRingNodeMap = new Map();
     const lodestoneNodeMap = new Map();
+    const spellNodeMap = new Map();
 
     // Process door nodes
     doors.forEach(row => {
@@ -194,6 +203,86 @@ async function loadAllSheets() {
         });
     });
 
+    // Process ifslot nodes
+    ifslots.forEach(row => {
+        if (!row.id) return;
+
+        ifslotNodeMap.set(row.id, {
+            // The info column has no header in the sheet
+            name: row.INFO || row[''] || `Interface ${row.interface_id}:${row.component_id}`,
+            interface_id: row.interface_id,
+            component_id: row.component_id,
+            slot_id: row.slot_id,
+            click_id: row.click_id,
+            dest_min_x: row.dest_min_x,
+            dest_max_x: row.dest_max_x,
+            dest_min_y: row.dest_min_y,
+            dest_max_y: row.dest_max_y,
+            dest_plane: row.dest_plane || 0,
+        });
+
+        // Like items, ifslots have no world source - only the steps that land somewhere
+        // (have a destination) are shown, at that destination
+        const destX = (row.dest_min_x + row.dest_max_x) / 2;
+        const destY = (row.dest_min_y + row.dest_max_y) / 2;
+        const destPlane = row.dest_plane || 0;
+
+        if (!destX || !destY) return;
+
+        addNode(nodesByPlane, {
+            id: row.id,
+            kind: 'ifslot',
+            x: destX,
+            y: destY,
+            plane: destPlane,
+            dst_x: destX,
+            dst_y: destY,
+            dst_plane: destPlane,
+            detail: ifslotNodeMap.get(row.id),
+            shadow: true,
+            shadowFromZero: true,
+        });
+    });
+
+    // Process POA nodes
+    poas.forEach(row => {
+        if (!row.id) return;
+
+        poaNodeMap.set(row.id, {
+            // action2 is the item family, action3 the chosen location
+            name: [row.action2, row.action3].filter(Boolean).join(' - ') || row.INFO || `Item #${row.item_id}`,
+            item_name: row.action2,
+            item_id: row.item_id,
+            action: row.action || 'Teleport',
+            dest_min_x: row.dest_min_x,
+            dest_max_x: row.dest_max_x,
+            dest_min_y: row.dest_min_y,
+            dest_max_y: row.dest_max_y,
+            dest_plane: row.dest_plane || 0,
+        });
+
+        // Like items, POA teleports have no world source - show them at their destination
+        const destX = (row.dest_min_x + row.dest_max_x) / 2;
+        const destY = (row.dest_min_y + row.dest_max_y) / 2;
+        const destPlane = row.dest_plane || 0;
+
+        if (!destX || !destY) return;
+
+        addNode(nodesByPlane, {
+            id: row.id,
+            kind: 'poa',
+            x: destX,
+            y: destY,
+            plane: destPlane,
+            dst_x: destX,
+            dst_y: destY,
+            dst_plane: destPlane,
+            detail: poaNodeMap.get(row.id),
+            shadow: true,
+            shadowFromZero: true,
+        });
+    });
+
     // Process NPC nodes
     npcs.forEach(row => {
         if (!row.id) return;
@@ -202,6 +291,11 @@ async function loadAllSheets() {
             npc_id: row.npc_id,
             npc_name: row.npc_name || `NPC #${row.npc_id}`,
             action: row.action || 'Talk-to',
+            orig_min_x: row.orig_min_x,
+            orig_max_x: row.orig_max_x,
+            orig_min_y: row.orig_min_y,
+            orig_max_y: row.orig_max_y,
+            orig_plane: row.orig_plane || 0,
             dest_min_x: row.dest_min_x,
             dest_max_x: row.dest_max_x,
             dest_min_y: row.dest_min_y,
@@ -239,6 +333,11 @@ async function loadAllSheets() {
             object_id: row.object_id,
             object_name: row.object_name || `Object #${row.object_id}`,
             action: row.action || 'Use',
+            orig_min_x: row.orig_min_x,
+            orig_max_x: row.orig_max_x,
+            orig_min_y: row.orig_min_y,
+            orig_max_y: row.orig_max_y,
+            orig_plane: row.orig_plane || 0,
             dest_min_x: row.dest_min_x,
             dest_max_x: row.dest_max_x,
             dest_min_y: row.dest_min_y,
@@ -319,22 +418,66 @@ async function loadAllSheets() {
         });
     });
 
+    // Process spell nodes
+    spells.forEach(row => {
+        if (!row.id) return;
+
+        spellNodeMap.set(row.id, {
+            // The sheet has no name column; INFO starts with the spell name,
+            // followed by ": note" or " (note)"
+            name: String(row.INFO || '').split(/:| \(/)[0].trim() || `Spell #${row.spell_id}`,
+            spell_id: row.spell_id,
+            dest_min_x: row.dest_min_x,
+            dest_max_x: row.dest_max_x,
+            dest_min_y: row.dest_min_y,
+            dest_max_y: row.dest_max_y,
+            dest_plane: row.dest_plane || 0,
+        });
+
+        // Spells are cast from anywhere - show them at their destination
+        const destX = (row.dest_min_x + row.dest_max_x) / 2;
+        const destY = (row.dest_min_y + row.dest_max_y) / 2;
+        const destPlane = row.dest_plane || 0;
+
+        if (!destX || !destY) return;
+
+        addNode(nodesByPlane, {
+            id: row.id,
+            kind: 'spell',
+            x: destX,
+            y: destY,
+            plane: destPlane,
+            dst_x: destX,
+            dst_y: destY,
+            dst_plane: destPlane,
+            detail: spellNodeMap.get(row.id),
+            shadow: true,
+            shadowFromZero: true,
+        });
+    });
+
     console.log('Transport data loaded from Google Sheets:');
     console.log(`  doors: ${doorNodeMap.size}`);
     console.log(`  items: ${itemNodeMap.size}`);
+    console.log(`  ifslots: ${ifslotNodeMap.size}`);
+    console.log(`  poas: ${poaNodeMap.size}`);
     console.log(`  npcs: ${npcNodeMap.size}`);
     console.log(`  objects: ${objectNodeMap.size}`);
     console.log(`  fairy_rings: ${fairyRingNodeMap.size}`);
     console.log(`  lodestones: ${lodestoneNodeMap.size}`);
+    console.log(`  spells: ${spellNodeMap.size}`);
 
     return {
         nodesByPlane,
         doorNodeMap,
         itemNodeMap,
+        ifslotNodeMap,
+        poaNodeMap,
         npcNodeMap,
         objectNodeMap,
         fairyRingNodeMap,
         lodestoneNodeMap,
+        spellNodeMap,
     };
 }
 
@@ -345,18 +488,6 @@ function addNode(nodesByPlane, node) {
         nodesByPlane.set(plane, []);
     }
     nodesByPlane.get(plane).push(node);
-
-    // Add shadow node if destination is on different plane
-    if (node.dst_plane !== undefined && node.dst_plane !== plane && !node.shadow) {
-        if (!nodesByPlane.has(node.dst_plane)) {
-            nodesByPlane.set(node.dst_plane, []);
-        }
-        nodesByPlane.get(node.dst_plane).push({
-            ...node,
-            plane: node.dst_plane,
-            shadow: true,
-        });
-    }
 }
 
 export function clearTransportCache() {

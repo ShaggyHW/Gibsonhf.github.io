@@ -4,7 +4,7 @@ import { CanvasLayer } from '../external/L.CanvasLayer.js';
 import { REGION_WIDTH, REGION_HEIGHT } from '../model/Region.js';
 
 const MIN_ZOOM_FOR_TILES = -1;
-const DEFAULT_TILE_LIMIT = 100000;
+const DEFAULT_TILE_LIMIT = 30000;
 const MIN_TILE_LIMIT = 10000;
 const MAX_TILE_LIMIT = 500000;
 
@@ -132,7 +132,7 @@ const WalkableTilesCanvas = CanvasLayer.extend({
 export const WalkableTilesControl = L.Control.extend({
     options: {
         position: 'topleft',
-        dbPath: '/walkable_tiles.db',
+        dbPath: '/worldReachableTiles.db',
         sqlJsBaseUrl: 'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.8.0/'
     },
 

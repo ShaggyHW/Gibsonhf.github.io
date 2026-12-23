@@ -5,9 +5,9 @@ const fs = require('fs');
 const path = require('path');
 const url = require('url');
 
-const PORT = Number(process.env.PORT || 8080);
+const PORT = Number(process.env.PORT || 8081);
 const ROOT = __dirname;
-const DB_PATH = '/home/gibson/IdeaProjects/rs3cache_extractor/worldReachableTiles.db';
+const DB_PATH = process.env.DB_PATH || '/home/query/Dev/rs3cache_extractor/worldReachableTiles.db';
 
 const MIME_TYPES = {
     '.html': 'text/html; charset=utf-8',

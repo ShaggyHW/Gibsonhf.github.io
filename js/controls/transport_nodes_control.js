@@ -5,19 +5,25 @@ import { loadTransportData } from '../data/sheets_loader.js';
 const KIND_COLORS = {
     door: '#e67e22',
     item: '#3498db',
+    ifslot: '#e74c3c',
+    poa: '#a3e635',
     lodestone: '#f1c40f',
     npc: '#1abc9c',
     object: '#9b59b6',
     fairy_ring: '#ff6ad5',
+    spell: '#00bcd4',
 };
 
 const KIND_LABELS = {
     door: 'Door',
     item: 'Item',
+    ifslot: 'Ifslot',
+    poa: 'POA',
     lodestone: 'Lodestone',
     npc: 'NPC',
     object: 'Object',
     fairy_ring: 'Fairy Ring',
+    spell: 'Spell',
 };
 
 const ARROW_ICON_SIZE = 12;
@@ -44,11 +50,14 @@ export const TransportNodesControl = L.Control.extend({
         this._enabled = false;
         this._nodesByPlane = new Map();
         this._itemNodeMap = new Map();
+        this._ifslotNodeMap = new Map();
+        this._poaNodeMap = new Map();
         this._npcNodeMap = new Map();
         this._objectNodeMap = new Map();
         this._doorNodeMap = new Map();
         this._lodestoneNodeMap = new Map();
         this._fairyRingNodeMap = new Map();
+        this._spellNodeMap = new Map();
         this._kindVisibility = {};
         this._kinds = Object.keys(KIND_COLORS);
 
@@ -130,10 +139,9 @@ export const TransportNodesControl = L.Control.extend({
                 const nodes = nodesByPlane.get(plane) || [];
                 this._layerGroup.clearLayers();
 
-                // Group nodes by source location
-                const sourceGroups = new Map();
-                // Group nodes by destination location (for shadows)
-                const destGroups = new Map();
+                // Group nodes by tile. Regular nodes sit at their source, shadow nodes at their
+                // destination; both share one map so co-located markers merge instead of stacking.
+                const groups = new Map();
 
                 for (let i = 0; i < nodes.length; i++) {
                     const node = nodes[i];
@@ -141,47 +149,28 @@ export const TransportNodesControl = L.Control.extend({
                         continue;
                     }
 
-                    if (node.shadow) {
-                        // Shadow nodes show at destination
-                        const destPoint = this._getDestPoint(node);
-                        if (this._isValidPoint(destPoint) && destPoint.plane === node.plane) {
-                            if (this._pointInBounds(destPoint.x, destPoint.y, minX, maxX, minY, maxY)) {
-                                const key = makeLocationKey(destPoint.x, destPoint.y);
-                                if (!destGroups.has(key)) {
-                                    destGroups.set(key, { x: destPoint.x, y: destPoint.y, nodes: [] });
-                                }
-                                destGroups.get(key).nodes.push(node);
-                            }
-                        }
-                    } else {
-                        // Regular nodes - group by source
-                        const srcPoint = this._makePoint(node.x, node.y, node.plane);
-                        if (this._isValidPoint(srcPoint) &&
-                            this._pointInBounds(srcPoint.x, srcPoint.y, minX, maxX, minY, maxY)) {
-                            const key = makeLocationKey(srcPoint.x, srcPoint.y);
-                            if (!sourceGroups.has(key)) {
-                                sourceGroups.set(key, { x: srcPoint.x, y: srcPoint.y, nodes: [] });
-                            }
-                            sourceGroups.get(key).nodes.push(node);
-                        }
+                    const point = node.shadow
+                        ? this._getDestPoint(node)
+                        : this._makePoint(node.x, node.y, node.plane);
+                    if (!this._isValidPoint(point) || point.plane !== plane ||
+                        !this._pointInBounds(point.x, point.y, minX, maxX, minY, maxY)) {
+                        continue;
                     }
+
+                    const key = makeLocationKey(point.x, point.y);
+                    if (!groups.has(key)) {
+                        groups.set(key, { x: point.x, y: point.y, nodes: [] });
+                    }
+                    groups.get(key).nodes.push(node);
                 }
 
                 let visibleCount = 0;
-
-                // Render source groups
-                sourceGroups.forEach((group) => {
-                    this._addGroupedMarker(group, 'source');
+                groups.forEach((group) => {
+                    this._addGroupedMarker(group);
                     visibleCount += group.nodes.length;
                 });
 
-                // Render destination-only groups (shadows)
-                destGroups.forEach((group) => {
-                    this._addGroupedMarker(group, 'destination');
-                    visibleCount += group.nodes.length;
-                });
-
-                this._setStatus(`${visibleCount} nodes at ${sourceGroups.size + destGroups.size} locations`);
+                this._setStatus(`${visibleCount} nodes at ${groups.size} locations`);
             })
             .catch((error) => {
                 console.error('Failed to load transport nodes', error);
@@ -197,16 +186,19 @@ export const TransportNodesControl = L.Control.extend({
         return loadTransportData().then((data) => {
             this._nodesByPlane = data.nodesByPlane;
             this._itemNodeMap = data.itemNodeMap;
+            this._ifslotNodeMap = data.ifslotNodeMap;
+            this._poaNodeMap = data.poaNodeMap;
             this._npcNodeMap = data.npcNodeMap;
             this._objectNodeMap = data.objectNodeMap;
             this._doorNodeMap = data.doorNodeMap;
             this._lodestoneNodeMap = data.lodestoneNodeMap;
             this._fairyRingNodeMap = data.fairyRingNodeMap;
+            this._spellNodeMap = data.spellNodeMap;
             return this._nodesByPlane;
         });
     },
 
-    _addGroupedMarker: function (group, type) {
+    _addGroupedMarker: function (group) {
         const nodes = group.nodes;
         const x = group.x;
         const y = group.y;
@@ -214,6 +206,17 @@ export const TransportNodesControl = L.Control.extend({
 
         const primaryColor = KIND_COLORS[nodes[0].kind] || '#ffffff';
         const hasMultiple = nodes.length > 1;
+
+        // Area overlays go in first so the marker is drawn on top of them
+        const drawnAreas = new Set();
+        nodes.forEach((node) => {
+            const area = this._getNodeArea(node);
+            if (!area) return;
+            const key = `${area.min_x},${area.min_y},${area.max_x},${area.max_y}`;
+            if (drawnAreas.has(key)) return;
+            drawnAreas.add(key);
+            this._addTileArea(area, KIND_COLORS[node.kind] || '#ffffff');
+        });
 
         // Create the marker
         const marker = L.circleMarker(latLng, {
@@ -262,7 +265,7 @@ export const TransportNodesControl = L.Control.extend({
 
         marker.on('click', (e) => {
             L.DomEvent.stopPropagation(e);
-            this._showNodeListPopup(latLng, nodes, type);
+            this._showNodeListPopup(latLng, nodes);
             if (this._wikiPanel && nodes.length === 1) {
                 const node = nodes[0];
                 const name = this._getNodeName(node);
@@ -280,12 +283,12 @@ export const TransportNodesControl = L.Control.extend({
 
         this._layerGroup.addLayer(marker);
 
-        // Draw lines to destinations for source markers
-        if (type === 'source') {
-            nodes.forEach(node => {
+        // Draw lines to destinations for source (non-shadow) nodes
+        nodes.forEach(node => {
+            if (!node.shadow) {
                 this._addTransportLine(node);
-            });
-        }
+            }
+        });
     },
 
     _addTransportLine: function (node) {
@@ -328,21 +331,66 @@ export const TransportNodesControl = L.Control.extend({
         // Draw destination rectangle if applicable
         const destRect = this._getDestRect(node);
         if (destRect && destRect.dest_plane === node.plane) {
-            const destBounds = L.latLngBounds(
-                [destRect.dest_min_y, destRect.dest_min_x],
-                [destRect.dest_max_y, destRect.dest_max_x]
-            );
-            const rect = L.rectangle(destBounds, {
-                color: color,
-                weight: 1,
-                fillOpacity: 0.1,
-                pane: 'transport-nodes',
-            });
-            this._layerGroup.addLayer(rect);
+            this._addTileArea({
+                min_x: destRect.dest_min_x,
+                min_y: destRect.dest_min_y,
+                max_x: destRect.dest_max_x,
+                max_y: destRect.dest_max_y,
+            }, color, 0.1);
         }
     },
 
-    _showNodeListPopup: function (latLng, nodes, type) {
+    // The tiles a node occupies on its own plane: the source rect for npcs/objects, the
+    // destination rect for shadow nodes, otherwise the single tile the marker sits on.
+    _getNodeArea: function (node) {
+        const detail = node.detail;
+        if (node.shadow) {
+            if (this._detailHasRect(detail)) {
+                return {
+                    min_x: detail.dest_min_x, min_y: detail.dest_min_y,
+                    max_x: detail.dest_max_x, max_y: detail.dest_max_y,
+                };
+            }
+            const destPoint = this._getDestPoint(node);
+            return this._isValidPoint(destPoint) ? this._tileArea(destPoint.x, destPoint.y) : null;
+        }
+        if (detail && Number.isFinite(detail.orig_min_x) && Number.isFinite(detail.orig_min_y) &&
+            Number.isFinite(detail.orig_max_x) && Number.isFinite(detail.orig_max_y)) {
+            return {
+                min_x: detail.orig_min_x, min_y: detail.orig_min_y,
+                max_x: detail.orig_max_x, max_y: detail.orig_max_y,
+            };
+        }
+        const srcPoint = this._makePoint(node.x, node.y, node.plane);
+        return this._isValidPoint(srcPoint) ? this._tileArea(srcPoint.x, srcPoint.y) : null;
+    },
+
+    _tileArea: function (x, y) {
+        const tx = Math.floor(x);
+        const ty = Math.floor(y);
+        return { min_x: tx, min_y: ty, max_x: tx, max_y: ty };
+    },
+
+    // Draws an inclusive tile range the same way Area.toLeaflet does (max edge + 1 tile)
+    _addTileArea: function (area, color, fillOpacity = 0.2) {
+        const minX = Math.min(area.min_x, area.max_x);
+        const maxX = Math.max(area.min_x, area.max_x);
+        const minY = Math.min(area.min_y, area.max_y);
+        const maxY = Math.max(area.min_y, area.max_y);
+        const rect = L.rectangle(
+            L.latLngBounds([minY, minX], [maxY + 1, maxX + 1]),
+            {
+                color: color,
+                weight: 1,
+                fillOpacity: fillOpacity,
+                interactive: false,
+                pane: 'transport-nodes',
+            }
+        );
+        this._layerGroup.addLayer(rect);
+    },
+
+    _showNodeListPopup: function (latLng, nodes) {
         const listItems = nodes.map((node, index) => {
             const destPoint = this._getDestPoint(node);
             const dst = this._isValidPoint(destPoint)
@@ -371,7 +419,7 @@ export const TransportNodesControl = L.Control.extend({
 <div class="rs3-transport-popup">
   <div class="rs3-popup-header">
     <span class="rs3-popup-title">${nodes.length} Transport${nodes.length > 1 ? 's' : ''}</span>
-    <span class="rs3-popup-coords">(${Math.floor(nodes[0].x)}, ${Math.floor(nodes[0].y)})</span>
+    <span class="rs3-popup-coords">(${Math.floor(latLng.lng)}, ${Math.floor(latLng.lat)})</span>
   </div>
   <div class="rs3-popup-list">
     ${listItems}
@@ -435,8 +483,11 @@ export const TransportNodesControl = L.Control.extend({
         if (node.kind === 'object') {
             return `${node.detail.object_name} - ${node.detail.action}`;
         }
-        if (node.kind === 'item') {
+        if (node.kind === 'item' || node.kind === 'poa') {
             return `${node.detail.name} - ${node.detail.action}`;
+        }
+        if (node.kind === 'ifslot' || node.kind === 'spell') {
+            return node.detail.name;
         }
         if (node.kind === 'door') {
             return `${node.detail.open_action || 'Open'} (${node.detail.direction || ''})`;
@@ -531,8 +582,15 @@ export const TransportNodesControl = L.Control.extend({
         if (node.kind === 'object') {
             return `${node.detail.object_name} (#${node.detail.object_id}) - ${node.detail.action}`;
         }
-        if (node.kind === 'item') {
+        if (node.kind === 'item' || node.kind === 'poa') {
             return `${node.detail.name} (#${node.detail.item_id}) - ${node.detail.action}`;
+        }
+        if (node.kind === 'spell') {
+            return `${node.detail.name} (spell #${node.detail.spell_id})`;
+        }
+        if (node.kind === 'ifslot') {
+            const d = node.detail;
+            return `${d.name} (${d.interface_id}:${d.component_id}:${d.slot_id})`;
         }
         if (node.kind === 'door') {
             return `${node.detail.open_action || 'Open'} ${node.detail.direction || ''}`;
@@ -562,6 +620,9 @@ export const TransportNodesControl = L.Control.extend({
         if (node.kind === 'npc') return node.detail.npc_name;
         if (node.kind === 'object') return node.detail.object_name;
         if (node.kind === 'item') return node.detail.name;
+        if (node.kind === 'poa') return node.detail.item_name || node.detail.name;
+        if (node.kind === 'ifslot') return node.detail.name;
+        if (node.kind === 'spell') return node.detail.name;
         if (node.kind === 'lodestone') return node.detail.lodestone;
         if (node.kind === 'fairy_ring') return 'Fairy ring';
         if (node.kind === 'door') return 'Door';

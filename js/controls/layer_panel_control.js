@@ -5,10 +5,17 @@ import { maskKey, roomColor } from '../services/live_players_service.js';
 const TRANSPORT_COLORS = {
     door: '#e67e22',
     item: '#3498db',
+    ifslot: '#e74c3c',
+    poa: '#a3e635',
     lodestone: '#f1c40f',
     npc: '#1abc9c',
     object: '#9b59b6',
     fairy_ring: '#ff6ad5',
+    spell: '#00bcd4',
+};
+
+const TRANSPORT_LABELS = {
+    poa: 'POA',
 };
 
 export const LayerPanelControl = L.Control.extend({
@@ -120,7 +127,7 @@ export const LayerPanelControl = L.Control.extend({
         Object.keys(TRANSPORT_COLORS).forEach(kind => {
             this._createToggleItem(transportItems, {
                 id: `transport-${kind}`,
-                label: this._formatKindLabel(kind),
+                label: TRANSPORT_LABELS[kind] || this._formatKindLabel(kind),
                 checked: false,
                 color: TRANSPORT_COLORS[kind],
                 onChange: (checked) => this._toggleTransportKind(kind, checked),

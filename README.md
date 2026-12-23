@@ -8,4 +8,4 @@ Serve the map and the reachable tiles database from the expected path:
 node server.js
 ```
 
-Then open `http://localhost:8080`.
+Then open `http://localhost:8081`.

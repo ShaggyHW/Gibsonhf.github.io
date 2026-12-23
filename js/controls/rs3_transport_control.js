@@ -212,8 +212,6 @@ export const RS3TransportControl = L.Control.extend({
 
                 // Group nodes by source location
                 const sourceGroups = new Map();
-                // Group nodes by destination location (for arrows)
-                const destGroups = new Map();
 
                 for (let i = 0; i < nodes.length; i++) {
                     const node = nodes[i];
@@ -221,48 +219,26 @@ export const RS3TransportControl = L.Control.extend({
                         continue;
                     }
 
-                    if (node.shadow) {
-                        // Shadow nodes only show at destination
-                        const dstX = node.dst_x;
-                        const dstY = node.dst_y;
-                        if (dstX !== undefined && dstY !== undefined &&
-                            this._pointInBounds(dstX, dstY, minX, maxX, minY, maxY)) {
-                            const key = makeLocationKey(dstX, dstY);
-                            if (!destGroups.has(key)) {
-                                destGroups.set(key, { x: dstX, y: dstY, nodes: [] });
-                            }
-                            destGroups.get(key).nodes.push(node);
+                    const srcX = node.x;
+                    const srcY = node.y;
+                    if (srcX !== undefined && srcY !== undefined &&
+                        this._pointInBounds(srcX, srcY, minX, maxX, minY, maxY)) {
+                        const key = makeLocationKey(srcX, srcY);
+                        if (!sourceGroups.has(key)) {
+                            sourceGroups.set(key, { x: srcX, y: srcY, nodes: [] });
                         }
-                    } else {
-                        // Regular nodes - group by source
-                        const srcX = node.x;
-                        const srcY = node.y;
-                        if (srcX !== undefined && srcY !== undefined &&
-                            this._pointInBounds(srcX, srcY, minX, maxX, minY, maxY)) {
-                            const key = makeLocationKey(srcX, srcY);
-                            if (!sourceGroups.has(key)) {
-                                sourceGroups.set(key, { x: srcX, y: srcY, nodes: [] });
-                            }
-                            sourceGroups.get(key).nodes.push(node);
-                        }
+                        sourceGroups.get(key).nodes.push(node);
                     }
                 }
 
                 let visibleCount = 0;
 
-                // Render source groups
                 sourceGroups.forEach((group) => {
                     this._addGroupedMarker(group, 'source');
                     visibleCount += group.nodes.length;
                 });
 
-                // Render destination-only groups (shadows)
-                destGroups.forEach((group) => {
-                    this._addGroupedMarker(group, 'destination');
-                    visibleCount += group.nodes.length;
-                });
-
-                this._setStatus(`${visibleCount} nodes at ${sourceGroups.size + destGroups.size} locations`);
+                this._setStatus(`${visibleCount} nodes at ${sourceGroups.size} locations`);
             })
             .catch((error) => {
                 console.error('Failed to load RS3 transport nodes', error);
@@ -303,18 +279,6 @@ export const RS3TransportControl = L.Control.extend({
                         this._nodesByPlane.set(srcPlane, []);
                     }
                     this._nodesByPlane.get(srcPlane).push(processedNode);
-                }
-
-                // Add shadow node if destination is on different plane
-                if (dstPlane !== srcPlane && node.destination?.x !== undefined) {
-                    if (!this._nodesByPlane.has(dstPlane)) {
-                        this._nodesByPlane.set(dstPlane, []);
-                    }
-                    this._nodesByPlane.get(dstPlane).push({
-                        ...processedNode,
-                        plane: dstPlane,
-                        shadow: true,
-                    });
                 }
             });
 
